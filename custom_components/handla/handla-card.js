@@ -10,9 +10,52 @@ const groups = {
   frozen: ["🧊", "Frozen", "Frysvaror"],
   home: ["🧼", "Household & care", "Hem & hygien"],
   pets: ["🐾", "Pets", "Husdjur"],
+  prepared: ["🍲", "Prepared food", "Färdigmat"],
   other: ["🛍️", "Other", "Övrigt"],
 };
-const tag = /^\[handla:(auto|fixed):([a-z]+)\]\n?/;
+const tag = /^\[handla:(auto|fixed|learned):([a-z0-9]+)\]\n?/;
+const catalogs = new Map();
+
+/** Match unaccented input while retaining accents in the chosen suggestion. */
+function fold(value) {
+  return value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").trim();
+}
+
+/** Fetch only bundled product names and reuse one index per language. */
+function suggestionsFor(lang) {
+  if (!catalogs.has(lang)) {
+    const request = Promise.all(
+      ["names", "foods"].map(async (name) => {
+        const response = await fetch("/handla/" + name + ".json?v=1.1.0");
+        if (!response.ok) throw Error("Handla catalog unavailable");
+        return response.json();
+      }),
+    )
+      .then(([common, foods]) => {
+        const words = new Map();
+        for (const [id, names] of Object.entries(common)) {
+          for (const name of names[lang]) words.set(fold(name), { name, id });
+        }
+        for (const row of foods) {
+          const name = row[lang === "sv" ? 1 : 2];
+          if (
+            name.length > 38 ||
+            /[%/]|\b(?:ca|typ|app|fett|fat|berikad|fortified)\b/i.test(name)
+          )
+            continue;
+          const key = fold(name);
+          if (!words.has(key)) words.set(key, { name, id: row[0] });
+        }
+        return words;
+      })
+      .catch(() => {
+        catalogs.delete(lang);
+        return new Map();
+      });
+    catalogs.set(lang, request);
+  }
+  return catalogs.get(lang);
+}
 const amount = String.raw`\d+(?:[.,]\d+)?(?:\s*(?:kg|g|hg|mg|ml|cl|dl|l|liter|litres?|liters?|st|stycken|pcs|pieces?|pack|paket|pkt|förp|burkar|påsar|bottles?|bags?|cans?|oz|lbs?|x))?`;
 const leading = new RegExp("^(" + amount + ")\\s+(.+)$", "iu");
 const trailing = new RegExp("^(.+?)\\s+(" + amount + ")$", "iu");
@@ -25,7 +68,7 @@ function splitTitle(title) {
   return last ? last.slice(1) : [title, ""];
 }
 
-/** Render a single shared list using only native Home Assistant actions. */
+/** Render a shared list and manage its category preferences. */
 class HandlaCard extends HTMLElement {
   /** Provide a dashboard suggestion for the first available Handla list. */
   static getStubConfig(hass) {
@@ -83,29 +126,108 @@ option{background:var(--card-background-color,#fff)}
 footer{gap:4px;flex-wrap:wrap;justify-content:flex-end;margin-top:18px}
 footer button{padding:0 10px}
 #remove{margin-right:auto;color:var(--error-color,#b3261e)}
+#manage{background:var(--soft);font-size:14px;padding:0 12px;font-weight:600}
+#counts{font-size:14px}
+.title{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.title h2{min-width:0}
+#suggestions:not(:empty){border-radius:13px;border:1px solid var(--divider-color,#8883);padding:4px;margin-bottom:12px}
+[role=option]{display:flex;align-items:center;gap:10px;padding:9px 10px;cursor:pointer;border-radius:8px;min-height:44px}
+[role=option]:hover,[aria-selected=true]{background:var(--soft)}
+#icons{display:flex;gap:2px;flex-wrap:wrap}
+#icons button{min-width:44px;font-size:21px}
+#icons [aria-pressed=true]{outline:2px solid #349974;background:var(--soft)}
+#drop,#remove{color:inherit;text-decoration:underline;text-decoration-color:var(--error-color,#c44336);text-underline-offset:5px;margin-right:auto}
+#help{font-size:14px;line-height:1.45}
+dialog{max-height:90dvh;overflow-y:auto}
+#categoryName{margin-top:4px}
 </style>
     <ha-card>
       <header><span class="brand">HANDLA</span><span id="counts"></span></header>
-      <h2></h2><progress value="0" max="1"></progress>
-      <form id="add"><input required maxlength="250" autocomplete="off" enterkeyhint="done"><button class="primary">＋</button></form>
+      <div class="title"><h2></h2><button id="manage"></button></div><progress value="0" max="1"></progress>
+      <form id="add"><input role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="suggestions" required maxlength="250" autocomplete="off" enterkeyhint="done"><button class="primary">＋</button></form>
+      <div role="listbox" id="suggestions"></div>
       <div role="status" id="status"></div>
       <main></main>
       <dialog aria-labelledby="heading"><form id="edit">
         <h3 id="heading"></h3>
         <label><span></span><input required maxlength="500"></label>
         <label><span></span><select></select></label>
+        <p id="help"></p>
         <div role="alert"></div>
         <footer><button type="button" id="remove"></button><button type="button" id="cancel"></button><button class="primary"></button></footer>
       </form></dialog>
+      <dialog id="categories" aria-labelledby="categoryTitle"><form id="categoryForm">
+        <h3 id="categoryTitle"></h3>
+        <select id="categoryList"></select>
+        <label><span id="nameLabel"></span><input id="categoryName" required maxlength="40" autocomplete="off"></label>
+        <label><span id="iconLabel"></span><input id="icon" required maxlength="12"></label>
+        <div id="icons"></div>
+        <div role="alert"></div>
+        <footer><button type="button" id="drop"></button><button type="button" id="close"></button><button class="primary"></button></footer>
+      </form></dialog>
     </ha-card>`;
     this.$ = (s) => this.shadowRoot.querySelector(s);
+    this.groups = groups;
+    this.custom = {};
+    this.$("#manage").onclick = () => this.manage();
+    this.$("#categoryList").onchange = () => this.fillCategory();
+    this.$("#close").onclick = () => this.$("#categories").close();
+    this.$("#categoryForm").onsubmit = (e) => {
+      e.preventDefault();
+      this.saveCategory(this.$("#categoryList").value ? "edit" : "create");
+    };
+    this.$("#drop").onclick = () => {
+      if (
+        confirm(
+          this.t(
+            "Remove this category? Items will be sorted automatically.",
+            "Ta bort kategorin? Varorna sorteras automatiskt.",
+          ),
+        )
+      )
+        this.saveCategory("remove");
+    };
+    const field = this.$("#add input");
+    field.oninput = () => this.suggest();
+    field.onfocus = () => this.suggest();
+    field.onblur = () => this.clearOptions();
+    field.onkeydown = (e) => {
+      if (e.isComposing) return;
+      const options = [...this.$("#suggestions").children];
+      if (!options.length) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.clearOptions();
+        return;
+      }
+      if (e.key === "Enter" && this.cursor >= 0) {
+        e.preventDefault();
+        options[this.cursor]?.click();
+        return;
+      }
+      if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
+      e.preventDefault();
+      this.cursor =
+        e.key === "ArrowDown"
+          ? (this.cursor + 1) % options.length
+          : this.cursor <= 0
+            ? options.length - 1
+            : this.cursor - 1;
+      options.forEach((o, i) =>
+        o.setAttribute("aria-selected", String(i === this.cursor)),
+      );
+      field.setAttribute("aria-activedescendant", options[this.cursor].id);
+    };
     this.$("#add").onsubmit = (e) => {
       e.preventDefault();
       const input = this.$("#add input"),
         value = input.value;
       if (value.trim())
         this.write("add_item", { item: value.trim() }, () => {
-          if (input.value === value) input.value = "";
+          if (input.value === value) {
+            input.value = "";
+            this.clearOptions();
+          }
           input.focus();
         });
     };
@@ -121,11 +243,21 @@ footer button{padding:0 10px}
       const i = this.editing,
         name = this.$("#edit input").value.trim();
       if (!name) return;
-      const group = this.$("select").value;
+      const group = this.$("#edit select").value;
       const notes = (i.description || "").replace(tag, "");
       const description =
-        (group ? "[handla:fixed:" + group + "]" : "[handla:auto:other]") +
-        (notes ? "\n" + notes : "");
+        (group
+          ? "[handla:" +
+            (this.previousMode === "learned" &&
+            group === i.description?.match(tag)?.[2]
+              ? "learned"
+              : "fixed") +
+            ":" +
+            group +
+            "]"
+          : this.previousMode === "auto"
+            ? "[handla:auto:other]"
+            : "[handla:forget:other]") + (notes ? "\n" + notes : "");
       this.write(
         "update_item",
         { item: i.uid, rename: name, description },
@@ -134,11 +266,178 @@ footer button{padding:0 10px}
     };
   }
 
-  /** Bind the card to one native entity and optionally force a language. */
+  /** Clear both visible options and the screen reader selection. */
+  clearOptions() {
+    this.suggestionId = (this.suggestionId || 0) + 1;
+    this.cursor = -1;
+    this.$("#suggestions").replaceChildren();
+    const field = this.$("#add input");
+    field.setAttribute("aria-expanded", "false");
+    field.removeAttribute("aria-activedescendant");
+  }
+
+  /** Rank list matches first and preserve a leading or trailing quantity on selection. */
+  async suggest() {
+    this.clearOptions();
+    const request = this.suggestionId;
+    const field = this.$("#add input");
+    const raw = field.value.trim(),
+      [title, qty] = splitTitle(raw),
+      query = fold(title);
+    if (
+      !this.ready ||
+      query.length < 2 ||
+      this.shadowRoot.activeElement !== field
+    )
+      return;
+    const words = await suggestionsFor(this.sv ? "sv" : "en");
+    if (request !== this.suggestionId) return;
+    const matches = new Map();
+    for (const i of this.items) {
+      const [name] = splitTitle(i.summary);
+      const key = fold(name);
+      if (key.startsWith(query))
+        matches.set(key, { name, id: i.description?.match(tag)?.[2] });
+    }
+    for (const [key, value] of words) {
+      if (key.startsWith(query) && !matches.has(key)) matches.set(key, value);
+      if (matches.size > 6) break;
+    }
+    for (const [key, { name, id }] of matches) {
+      if (key === query) continue;
+      const option = document.createElement("div");
+      option.id = "choice" + this.$("#suggestions").childElementCount;
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+      option.textContent = (this.groups[id]?.[0] || "🛒") + "  " + name;
+      option.onpointerdown = (e) => e.preventDefault();
+      option.onclick = () => {
+        field.value = qty
+          ? raw.startsWith(qty)
+            ? qty + " " + name
+            : name + " " + qty
+          : name;
+        field.focus();
+        this.clearOptions();
+      };
+      this.$("#suggestions").append(option);
+      if (this.$("#suggestions").childElementCount === 5) break;
+    }
+    field.setAttribute(
+      "aria-expanded",
+      String(!!this.$("#suggestions").childElementCount),
+    );
+  }
+
+  /** Open a list-scoped category manager with a localized icon picker. */
+  manage() {
+    const menu = this.$("#categoryList");
+    this.$("#categoryTitle").textContent = this.t(
+      "My categories",
+      "Mina kategorier",
+    );
+    menu.setAttribute("aria-label", this.t("Category", "Kategori"));
+    menu.replaceChildren(
+      new Option(this.t("＋ New category", "＋ Ny kategori"), ""),
+    );
+    for (const [id, g] of Object.entries(this.custom))
+      menu.add(new Option(g.icon + " " + g.title, id));
+    this.$("#nameLabel").textContent = this.t("Name", "Namn");
+    this.$("#iconLabel").textContent = this.t(
+      "Icon or emoji",
+      "Ikon eller emoji",
+    );
+    this.$("#close").textContent = this.t("Cancel", "Avbryt");
+    this.$("#drop").textContent = this.t("Remove", "Ta bort");
+    this.$("#icons").replaceChildren();
+    for (const icon of [
+      "🛒",
+      "🌱",
+      "🧀",
+      "🍎",
+      "🥡",
+      "🧊",
+      "🍳",
+      "🍼",
+      "🐾",
+      "🧴",
+      "🧻",
+      "🎉",
+    ]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = icon;
+      b.onclick = () => {
+        this.$("#icon").value = icon;
+        this.markIcon();
+      };
+      this.$("#icons").append(b);
+    }
+    this.$("#icon").oninput = () => this.markIcon();
+    this.fillCategory();
+    this.$("#categories").showModal();
+  }
+
+  /** Display which preset matches the editable icon. */
+  markIcon() {
+    for (const b of this.$("#icons").children)
+      b.setAttribute(
+        "aria-pressed",
+        String(b.textContent === this.$("#icon").value),
+      );
+  }
+
+  /** Populate the category form without modifying stored values. */
+  fillCategory() {
+    const g = this.custom[this.$("#categoryList").value];
+    this.$("#categoryName").value = g?.title || "";
+    this.$("#icon").value = g?.icon || "🛒";
+    this.markIcon();
+    this.$("#drop").hidden = !g;
+    this.$("#categoryForm .primary").textContent = g
+      ? this.t("Save", "Spara")
+      : this.t("Create", "Skapa");
+    this.$("#categories [role=alert]").textContent = "";
+  }
+
+  /** Validate against the latest list and send one authorized entity action. */
+  async saveCategory(operation) {
+    const category_id = this.$("#categoryList").value;
+    const title = this.$("#categoryName").value.trim(),
+      icon = this.$("#icon").value.trim();
+    const error = this.$("#categories [role=alert]");
+    if (
+      operation !== "remove" &&
+      (!title ||
+        !icon ||
+        Object.entries(this.groups).some(
+          ([id, g]) =>
+            id !== category_id &&
+            g.slice(1).some((n) => n.toLowerCase() === title.toLowerCase()),
+        ))
+    ) {
+      error.textContent = this.t(
+        "Choose a unique name and an icon.",
+        "Välj ett unikt namn och en ikon.",
+      );
+      return;
+    }
+    await this.write(
+      "manage_category",
+      { operation, category_id, title, icon },
+      () => this.$("#categories").close(),
+      "handla",
+    );
+  }
+
+  /** Bind the card to one native entity. */
   setConfig(config) {
     if (!/^todo\.\w+$/.test(config.entity))
       throw Error("Handla • entity: todo.inkopslista");
     this.config = config;
+    this.clearOptions();
+    this.$("#categories").close();
+    this.$("#add input").value = "";
     this.$("dialog").close();
     this.key = null;
     this.items = [];
@@ -155,7 +454,15 @@ footer button{padding:0 10px}
     this.h = h;
     if (!this.config) return;
     const state = h.states[this.config.entity];
-    this.sv = (this.config.language || h.language || "en").startsWith("sv");
+    const sv = (h.language || h.locale?.language || h.config?.language || "en")
+      .toLowerCase()
+      .startsWith("sv");
+    if (sv !== this.sv) {
+      this.clearOptions();
+      this.$("dialog").close();
+      this.$("#categories").close();
+    }
+    this.sv = sv;
     const revision = state?.attributes.handla_revision;
     this.ready =
       !!revision && state.state !== "unavailable" && h.connected !== false;
@@ -167,6 +474,15 @@ footer button{padding:0 10px}
     ].join("/");
     if (this.key === key) return;
     this.key = key;
+    this.custom = state?.attributes.handla_categories || {};
+    this.groups = { ...groups };
+    for (const [id, g] of Object.entries(this.custom))
+      this.groups[id] = [g.icon, g.title, g.title];
+    this.$("#manage").textContent = this.t("Categories", "Kategorier");
+    this.$("#suggestions").setAttribute(
+      "aria-label",
+      this.t("Suggestions", "Förslag"),
+    );
     this.$("h2").textContent =
       this.config.title || state?.attributes.friendly_name || "Handla";
     const hint = this.t(
@@ -184,6 +500,8 @@ footer button{padding:0 10px}
     else {
       this.request = (this.request || 0) + 1;
       this.$("dialog").close();
+      this.$("#categories").close();
+      this.clearOptions();
       this.items = [];
       this.draw();
       this.$("#status").textContent = this.t(
@@ -224,10 +542,16 @@ footer button{padding:0 10px}
   }
 
   /** Disable conflicting actions and preserve drafts if Home Assistant rejects a write. */
-  async write(action, data, success) {
+  async write(action, data, success, domain = "todo") {
     if (this.busy || !this.ready) return;
     const editing = this.$("dialog").open;
-    const error = this.$(editing ? "[role=alert]" : "#status");
+    const error = this.$(
+      editing
+        ? "#edit [role=alert]"
+        : domain === "handla"
+          ? "#categories [role=alert]"
+          : "#status",
+    );
     error.textContent = "";
     if (
       editing &&
@@ -247,7 +571,7 @@ footer button{padding:0 10px}
     this.busy = true;
     this.lock();
     try {
-      await this.h.callService("todo", action, data, {
+      await this.h.callService(domain, action, data, {
         entity_id: this.config.entity,
       });
       success?.();
@@ -282,12 +606,17 @@ footer button{padding:0 10px}
       "Vara och mängd",
     );
     this.$("label + label span").textContent = this.t("Category", "Kategori");
-    const select = this.$("select");
+    const select = this.$("#edit select");
     select.replaceChildren(new Option(this.t("Automatic", "Automatisk"), ""));
-    for (const [key, g] of Object.entries(groups))
+    for (const [key, g] of Object.entries(this.groups))
       select.add(new Option(g[0] + " " + g[this.sv ? 2 : 1], key));
     const m = i.description?.match(tag);
-    select.value = m?.[1] === "fixed" ? m[2] : "";
+    this.previousMode = m?.[1] || "auto";
+    select.value = this.previousMode !== "auto" ? m[2] : "";
+    this.$("#help").textContent = this.t(
+      "This list remembers your choice for future purchases. Choose Automatic to forget it.",
+      "Listan minns ditt val till nästa inköp. Välj Automatisk för att glömma valet.",
+    );
     this.$("#remove").textContent = this.t("Remove", "Ta bort");
     this.$("#cancel").textContent = this.t("Cancel", "Avbryt");
     this.$("#edit button.primary").textContent = this.t("Save", "Spara");
@@ -311,7 +640,7 @@ footer button{padding:0 10px}
         ? this.t("All done!", "Allt är köpt!")
         : this.t("Your list is empty.", "Listan är tom.");
     for (const [id, g] of Object.entries({
-      ...groups,
+      ...this.groups,
       done: ["✓", "Purchased", "Köpta"],
     })) {
       const rows = this.items.filter((i) => {
@@ -319,7 +648,7 @@ footer button{padding:0 10px}
         return (
           (i.status === "completed"
             ? "done"
-            : Object.hasOwn(groups, key)
+            : Object.hasOwn(this.groups, key)
               ? key
               : "other") === id
         );
@@ -370,6 +699,6 @@ if (!customElements.get("handla-card")) {
   window.customCards.push({
     type: "handla-card",
     name: "Handla",
-    description: "Inköpslista · Grocery list",
+    description: "Handla",
   });
 }

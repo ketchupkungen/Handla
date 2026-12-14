@@ -1,62 +1,63 @@
-# Handla 1.0.0
+# Handla
 
-A local grocery list integration and dashboard card for Home Assistant. Each entry creates a new native to-do list. People with access to that list can shop together. Existing shopping lists are left alone.
+**Smart grocery lists for Home Assistant, available in English and Swedish.**
 
-## Install and update through Marketplace or HACS
+Handla groups groceries into shopping categories as you type them into a shared list. Each list is a native Home Assistant to-do entity. The dashboard card follows your Home Assistant language and recognizes grocery names in both languages on the same list. No external service processes your groceries.
 
-On current Home Assistant versions, open **Settings → Marketplace → Add from link**. Connect GitHub if prompted. Enter `https://github.com/ketchupkungen/Handla`, select **Integration** if prompted and install the latest stable release. Restart Home Assistant when prompted.
+## Upgrade from 1.0
 
-On older installations with HACS, open **HACS → Custom repositories**, add the same URL with type **Integration**, and download Handla. Restart Home Assistant.
+1. Back up Home Assistant. Open **Settings → System → Updates** and select **Handla**. If the release is missing, open Handla in Marketplace and refresh its information.
+2. Install **v1.1.0** and restart Home Assistant when prompted.
+3. Reopen your existing dashboard. If the **Categories** button is missing, refresh the page or reopen the Companion app.
 
-For a first installation, follow steps 2–4 below. If you already have a manual copy, back up your configuration first and keep the existing Handla configuration entry and dashboard. **Removing the entry deletes its list.** Install over the matching files only if you have no custom edits. After restart, check the installed version and open your existing card.
+Keep the existing Handla integration entry. Removing it deletes its list. Your list ID, items, completion status, notes and dashboard configuration stay in place during an upgrade. Items using automatic categories may move as the dictionary improves. Existing manual choices become list preferences.
 
-Future stable GitHub releases appear under **Settings → System → Updates** after Marketplace checks GitHub. Keep the GitHub connection active. Review release notes and install the update when convenient.
+## First installation
 
-### Installation och uppdateringar på svenska
+In **Settings → Marketplace**, choose **Add from link**. Connect GitHub if prompted. Add `https://github.com/ketchupkungen/Handla`, select **Integration** if asked, then install the latest stable version. Restart Home Assistant when prompted.
 
-Öppna **Inställningar → Marketplace → Lägg till från länk**. Anslut GitHub om du blir ombedd. Ange `https://github.com/ketchupkungen/Handla` och välj **Integration** om det behövs. Installera och starta om Home Assistant när du uppmanas. I äldre HACS använder du **Anpassade arkiv** med samma adress.
+For older installations with HACS, use **Custom repositories**, add the same URL with type **Integration**, download Handla and restart. For a manual installation, extract the release source and copy `custom_components/handla` into `/config/custom_components/` before restarting. Manual copies do not track releases on their own.
 
-Om Handla redan finns, säkerhetskopiera först och behåll både konfigurationsposten och kontrollpanelen. **Tar du bort konfigurationsposten raderas listan.** Framtida versioner visas under **Inställningar → System → Uppdateringar** när Marketplace har kontrollerat GitHub.
-
-## Install from the ZIP
-
-1. Back up your Home Assistant configuration. Extract the archive and copy only `custom_components/handla` into `/config/custom_components/`. Check that `/config/custom_components/handla/manifest.json` exists.
-2. Restart Home Assistant. Go to **Settings → Devices & services → Add integration → Handla**. Name the list, for example **Veckohandel**. Repeat to add another list.
-3. Find the new entity ID in **Settings → Devices & services → Entities**. Refresh the browser or reopen the Companion app to load the bundled module.
-4. Edit a dashboard, add a **Manual** card, and use your actual entity ID.
+1. Go to **Settings → Devices & services → Add integration → Handla** and name your list. Repeat to create separate lists.
+2. Edit your dashboard and choose **Add card → Handla**. Check the selected entity if you have several lists.
+3. To configure the card manually, use your own list ID in the following YAML.
 
 ```yaml
 type: custom:handla-card
-entity: todo.veckohandel
+entity: todo.handla
 ```
 
-Optional `language: sv` or `language: en` overrides the viewer's language. Optional `title: ICA Maxi` overrides the heading. The integration registers the module automatically. If the card is unknown, check that the integration loaded, then hard-refresh the frontend. The module path is `/handla/handla-card.js?v=1.0.0`.
+The optional `title` field changes the card heading. The card uses the active Home Assistant interface language, with the system language as a fallback. Unsupported languages fall back to English. The old `language` card setting is ignored. Product names and custom category labels keep the spelling you entered.
 
-## Installation på svenska
+## Shopping
 
-1. Säkerhetskopiera Home Assistant. Packa upp ZIP-filen och kopiera mappen `handla` från `custom_components` till `/config/custom_components/`.
-2. Starta om Home Assistant. Välj **Inställningar → Enheter och tjänster → Lägg till integration → Handla**. Ge listan ett namn.
-3. Kontrollera listans entitets-ID och ladda om webbsidan. Lägg till ett manuellt kort med YAML-koden ovan och byt till ditt entitets-ID.
-4. Skriv exempelvis **Mjölk 2 L**, **500g köttfärs** eller **3 bananer**. Tryck på raden för att bocka av varan. Öppna **Köpta** för att ångra. Tryck på **•••** för att ändra mängd, välja kategori eller ta bort varan.
+- Type at least two characters to see up to five suggestions. List items have priority over catalog suggestions. Tap a suggestion or choose it with the arrow keys and press Enter. Press **+** or Enter to add the item. A quantity such as **2 L** stays with the name.
+- Tap an item to mark it as purchased. Open **Purchased** and tap the item again to undo.
+- Choose **•••** to edit an item or correct its category. Handla remembers the choice on this list, even after you remove the product. **Milk 2 L** and **1 L milk** share a preference. Select **Automatic** to forget the choice. Other explicitly assigned items keep their own category.
+- Open **Categories** to create a category with a name and an icon. Select an existing custom category to rename it, change its icon or remove it. Removing a category returns its items to automatic sorting. Each list supports up to 64 custom categories.
 
-## Shopping and automations
+## How matching works
 
-Type one product per line of entry and press Enter or +. Try **2 L milk**, **frysta ärtor**, and **peanut butter** on the same list. Both dictionaries are always active. Tap a row to check it off. Open Purchased and tap again to undo. Use **•••** to edit, remove or override the category for this item. Choose Automatic to resume classification. Unknown items go to Other. Quantities remain in the native title and are separated visually on the card. Repeated entries remain separate.
+The local catalog contains over 6,000 distinct normalized names and phrases. These include translations, aliases and prepared dishes. The count does not represent distinct retail products. Suggestions use short names in your interface language. Both languages remain active for classification.
 
-Native actions work from Developer Tools and automations.
+The classifier checks saved choices and exact product names, recognizes frozen items and prefers longer phrases over single words. For example, **tomatoes** go under Fruit & vegetables, **chopped tomatoes** under Pantry and **frozen tomatoes** under Frozen. It also checks common Swedish compound endings, recognizes brands such as Arla, Bregott, Oatly and Felix, and tolerates a single missing, extra, substituted or transposed letter in many words of five or more characters. A specific product generally takes priority over a brand. Unknown items go under **Other**. You can correct an incorrect match at any time.
+
+## Automations and storage
+
+Use native to-do actions to update a list from Home Assistant.
 
 ```yaml
 action: todo.add_item
 target:
-  entity_id: todo.veckohandel
+  entity_id: todo.handla
 data:
-  item: "500 g köttfärs"
+  item: "Milk 2 L"
 ```
 
-The first description line stores a category marker such as `[handla:auto:protein]`. Native clients may display it. Notes below it are preserved. Removing the marker restores automatic grouping. A revision attribute triggers refreshes on connected cards. Purchases require a connection to Home Assistant. Simultaneous edits to the same item can overwrite each other. No cloud API, price tracking, offline queue or automatic learning is included.
+The first description line stores a category marker such as `[handla:auto:dairy]`. Native clients may display it. Notes below the marker are preserved. The `handla.manage_category` action targets Handla entities. The `handla_categories` attribute contains the custom category IDs, names and icons.
 
-## Maintenance
+Shopping requires a connection to Home Assistant. Simultaneous edits to the same item can overwrite each other. The integration stores list items and preferences separately in Home Assistant storage. Removing the integration entry deletes both. For rollback, restore the pre-upgrade backup. For test commands and compatibility notes, see the [change history](CHANGELOG.md).
 
-Home Assistant Core 2026.12.2 was used for API tests. The declared 2025.6 minimum is an estimate. No build step or external runtime packages are required. Storage uses Home Assistant Store version 1 under `.storage/handla.<entry_id>`. Writes are batched for half a second. Removing a configuration entry deletes its list. To roll back, restore a backup including the integration files, config entries and storage together.
+## Data credits
 
-See [verification and revision history](CHANGELOG.md).
+Food names are adapted from [Livsmedelsverket, the Swedish Food Agency](https://www.livsmedelsverket.se/om-oss/psidata/livsmedelsdatabasen) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Handla pairs the Swedish and English records, normalizes whitespace and adds its own shopping categories, aliases and matching rules. The agency does not endorse Handla. See [data sources](custom_components/handla/DATA.md).

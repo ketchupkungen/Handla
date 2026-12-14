@@ -1,5 +1,19 @@
 # Handla revision history
 
+## 2026-12-14 · R3 · 1.1.0
+
+The card and setup flow support **English and Swedish**. The card now follows the active Home Assistant language, including after a language change. Old card language overrides are ignored.
+
+- Search a larger local catalog, including 2,606 food and dish records in both languages.
+- Match Swedish compound words, common brands and small spelling mistakes. A specific product takes priority over a brand.
+- Complete a name by tapping a suggestion or using arrow keys and Enter. Quantities stay in place.
+- Remember a corrected category for the same product on the same list. Choose Automatic to reset the preference.
+- Create, rename and remove categories with a name and icon. Removing a category reclassifies its items.
+
+The original list storage stays in place. A separate local preferences file stores learned choices and custom categories. Existing manual choices seed the preferences on first upgrade. No dashboard edits are required. Back up before upgrading and restore the backup for a full rollback.
+
+The dictionary tests check both names in every catalog row, common aliases and 48 extra cases. Core tests cover the native category action, 1.0 list migration, note preservation, preferences, reset and reload. Edge tests exercise completion, category changes and both languages with a simulated connection. A live upgrade is a separate check.
+
 ## 2026-12-14 · R2 · Distribution documentation
 
 Added English and Swedish Marketplace and HACS instructions. The integration files are unchanged from 1.0.0. A live manual installation confirmed the Swedish setup flow, dashboard loading, classification of Swedish and English items, purchase reversal and refresh. No storage migration is needed.

@@ -15,5 +15,52 @@
     "abort": {
       "already_configured": "Listan finns redan."
     }
+  },
+  "selector": {
+    "category_operation": {
+      "options": {
+        "create": "Skapa",
+        "edit": "Ändra",
+        "remove": "Ta bort"
+      }
+    }
+  },
+  "services": {
+    "manage_category": {
+      "name": "Hantera kategori",
+      "description": "Skapa, ändra eller ta bort en egen kategori i en Handla-lista.",
+      "fields": {
+        "operation": {
+          "name": "Åtgärd"
+        },
+        "category_id": {
+          "name": "Kategori-ID",
+          "description": "Krävs när du ändrar eller tar bort en kategori."
+        },
+        "title": {
+          "name": "Kategorinamn"
+        },
+        "icon": {
+          "name": "Ikon"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "missing_category": {
+      "message": "Kategorin finns inte längre."
+    },
+    "limit": {
+      "message": "Varje lista kan ha högst 64 egna kategorier."
+    },
+    "empty": {
+      "message": "Ange ett varunamn."
+    },
+    "missing_item": {
+      "message": "Varan finns inte längre."
+    },
+    "invalid_category": {
+      "message": "Välj en ikon och ett unikt namn med högst 40 tecken."
+    }
   }
 }

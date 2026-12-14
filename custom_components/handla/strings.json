@@ -15,5 +15,52 @@
     "abort": {
       "already_configured": "A list with this name already exists."
     }
+  },
+  "selector": {
+    "category_operation": {
+      "options": {
+        "create": "Create",
+        "edit": "Edit",
+        "remove": "Remove"
+      }
+    }
+  },
+  "services": {
+    "manage_category": {
+      "name": "Manage category",
+      "description": "Create, edit or remove a custom category on a Handla list.",
+      "fields": {
+        "operation": {
+          "name": "Operation"
+        },
+        "category_id": {
+          "name": "Category ID",
+          "description": "Required when editing or removing a category."
+        },
+        "title": {
+          "name": "Category name"
+        },
+        "icon": {
+          "name": "Icon"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "missing_category": {
+      "message": "The category no longer exists."
+    },
+    "limit": {
+      "message": "Each list supports up to 64 custom categories."
+    },
+    "empty": {
+      "message": "Enter a product name."
+    },
+    "missing_item": {
+      "message": "The item no longer exists."
+    },
+    "invalid_category": {
+      "message": "Choose an icon and a unique name of up to 40 characters."
+    }
   }
 }

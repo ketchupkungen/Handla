@@ -1,0 +1,24 @@
+manage_category:
+  target:
+    entity:
+      integration: handla
+      domain: todo
+  fields:
+    operation:
+      required: true
+      selector:
+        select:
+          translation_key: category_operation
+          options:
+            - create
+            - edit
+            - remove
+    category_id:
+      selector:
+        text:
+    title:
+      selector:
+        text:
+    icon:
+      selector:
+        text:

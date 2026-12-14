@@ -1,7 +1,9 @@
 """Classify Swedish and English shopping phrases without external services."""
 
+import json
 import re
 import unicodedata
+from pathlib import Path
 
 # Exact multiword matches beat single tokens. Category order resolves ties.
 WORDS = {
@@ -16,7 +18,7 @@ WORDS = {
     "protein": "kött|köttfärs|nötfärs|blandfärs|fläskfärs|kycklingfärs|färs|meat|mince|ground beef|beef|pork|lamb|lamm|nötkött|fläsk|fläskfilé|fläskkotlett|steak|biff|oxfilé|entrecote|kyckling|kycklingfilé|kycklingfiléer|kycklingbröst|chicken|kalkon|turkey|skinka|ham|bacon|korv|falukorv|prinskorv|sausage|sausages|salami|köttbullar|meatballs|hamburgare|burgers|fish|fisk|lax|salmon|torsk|cod|sill|herring|tonfisk|tuna|räkor|shrimp|prawns|tofu|quorn|vegofärs|tempeh|chorizo|laxfilé",
     "produce": "banan|bananer|banana|bananas|apple|apples|äpple|äpplen|päron|pear|pears|apelsin|apelsiner|orange|oranges|clementiner|satsumas|citron|citroner|lemon|lemons|lime|melon|vattenmelon|watermelon|grapes|vindruvor|druvor|mango|ananas|pineapple|avokado|avocado|avocados|kiwi|jordgubbar|strawberries|blåbär|blueberries|hallon|raspberries|bär|berries|frukt|fruit|grönsaker|vegetables|tomat|tomater|tomato|tomatoes|körsbärstomater|gurka|gurkor|cucumber|cucumbers|sallad|lettuce|salad|spenat|spinach|ruccola|potatis|färskpotatis|potato|potatoes|sötpotatis|morot|morötter|carrot|carrots|lök|gul lök|rödlök|vitlök|purjolök|garlic|onion|onions|leek|broccoli|blomkål|cauliflower|paprika|pepper|peppers|chili|chilli|zucchini|aubergine|eggplant|svamp|champinjoner|mushrooms|ärtor|peas|gröna bönor|green beans|vitkål|kål|cabbage|grönkål|kale|selleri|celery|ingefära|ginger|basilika|basil|dill|koriander|cilantro|persilja|parsley|sparris|asparagus|rädisor|rödbetor|beets|squash|pumpa|pumpkin|salladslök|palsternacka|plommon|peach|peaches|persika",
 }
-CATEGORIES = {*WORDS, "other"}
+CATEGORIES = {*WORDS, "other", "prepared"}
 
 
 def normalize(text):
@@ -36,13 +38,116 @@ LOOKUP = {
 }
 
 
+BRANDS = {
+    "dairy": "arla bregott oatly valio alpro lindahls skånemejerier norrmejerier yoggi kvibille lurpak philadelphia flora becel milda",
+    "pantry": "felix heinz barilla kungsörnen zeta mutti kikkoman knorr bong axa kelloggs",
+    "bakery": "pågen polarbröd wasa leksands skogaholm",
+    "snacks": "marabou olw estrella cloetta malaco haribo daim kexchoklad pringles oreo doritos",
+    "drinks": "gevalia zoegas löfbergs festis loka ramlösa fanta sprite pepsi nocco lipton",
+    "protein": "scan kronfågel guldfågeln kalles quorn",
+    "pets": "whiskas pedigree purina sheba latz",
+    "home": "yes finish ajax libresse pampers libero colgate sensodyne dove neutral grumme vanish",
+    "frozen": "findus dafgårds magnum piggelin billys",
+}
+BRAND_LOOKUP = {
+    normalize(w): group for group, words in BRANDS.items() for w in words.split()
+}
+SUFFIXES = {
+    "produce": "tomater tomat bananer äpplen potatis morötter gurka paprika sallad lökar lök citroner päron jordgubbar vindruvor champinjoner kål",
+    "bakery": "bröd bullar frallor baguette",
+    "dairy": "mjölk yoghurt kvarg grädde ägg färskost",
+    "protein": "korv kycklingfilé färs laxfilé skinka köttbullar",
+    "pantry": "ketchup sås sylt puré mjöl olja vinäger krydda buljong pasta pulver",
+    "snacks": "chips choklad godis nötter kex",
+    "drinks": "juice must saft läsk kaffe dryck",
+    "home": "tvål schampo papper diskmedel tvättmedel tandkräm",
+    "frozen": "glass",
+}
+ENDING = sorted(
+    ((normalize(w), group) for group, words in SUFFIXES.items() for w in words.split()),
+    key=lambda t: -len(t[0]),
+)
+AMOUNT = r"\d+(?:[.,]\d+)?(?:\s*(?:kg|g|hg|mg|ml|cl|dl|l|liter|litres?|liters?|st|stycken|pcs|pieces?|pack|paket|pkt|förp|burkar|påsar|bottles?|bags?|cans?|oz|lbs?|x))?"
+QUANTITY = re.compile(rf"^(?:{AMOUNT})\s+|\s+(?:{AMOUNT})$", re.IGNORECASE)
+CATALOG = {}
+SPELL = {}
+
+
+def product_key(summary):
+    """Ignore outer quantities in household preferences, keeping numbers inside names."""
+    return normalize(QUANTITY.sub("", summary.strip()))
+
+
+def edits(word):
+    """Yield the original and each one-character deletion for indexed matching."""
+    yield word
+    for pos in range(len(word)):
+        yield word[:pos] + word[pos + 1 :]
+
+
+def load_catalog():
+    """Read packaged data in the HA executor and build bounded matching indexes."""
+    base = Path(__file__).parent
+    records = json.loads((base / "foods.json").read_text(encoding="utf-8"))
+    common = json.loads((base / "names.json").read_text(encoding="utf-8"))
+    for group, names in common.items():
+        for language in names.values():
+            LOOKUP.update({normalize(name): group for name in language})
+    for group, sv, en in records:
+        for name in (sv, en):
+            key = normalize(name)
+            if key and key not in LOOKUP:
+                CATALOG[key] = group
+    for word in LOOKUP:
+        if 5 <= len(word) <= 30 and word.isalpha():
+            for key in edits(word):
+                SPELL.setdefault(key, set()).add(word)
+
+
+def typo(word):
+    """Accept one insertion, deletion, substitution or adjacent swap if unambiguous."""
+    if not 5 <= len(word) <= 30 or not word.isalpha():
+        return None
+    groups = set()
+    for key in edits(word):
+        for candidate in SPELL.get(key, ()):
+            if len(candidate) == len(word):
+                diffs = [i for i, (a, b) in enumerate(zip(candidate, word)) if a != b]
+                if len(diffs) > 1:
+                    i = diffs[0]
+                    if (
+                        len(diffs) != 2
+                        or diffs[1] != i + 1
+                        or word[i : i + 2] != candidate[i : i + 2][::-1]
+                    ):
+                        continue
+            elif key not in {word, candidate}:
+                continue
+            groups.add(LOOKUP[candidate])
+    return next(iter(groups)) if len(groups) == 1 else None
+
+
 def classify(summary):
-    """Prefer frozen qualifiers, then the longest matching grocery phrase."""
-    tokens = normalize(summary).split()
-    if {"frozen", "fryst", "frysta", "djupfryst"} & set(tokens):
+    """Match both languages locally, giving an explicit product priority over a brand."""
+    key = product_key(summary)
+    tokens = key.split()
+    if group := LOOKUP.get(key) or CATALOG.get(normalize(summary)) or CATALOG.get(key):
+        return group
+    if {"frozen", "fryst", "frysta", "djupfryst", "djupfrysta", "frysvara"} & set(
+        tokens
+    ):
         return "frozen"
-    for size in (3, 2, 1):
-        for start in range(len(tokens) - size + 1):
-            if group := LOOKUP.get(" ".join(tokens[start : start + size])):
+    words = [w for w in tokens if w not in BRAND_LOOKUP]
+    for size in (4, 3, 2, 1):
+        for start in range(len(words) - size + 1):
+            phrase = " ".join(words[start : start + size])
+            if group := LOOKUP.get(phrase) or CATALOG.get(phrase):
                 return group
-    return "other"
+    for word in words:
+        for ending, group in ENDING:
+            if len(word) >= len(ending) + 2 and word.endswith(ending):
+                return group
+    for word in words:
+        if group := typo(word):
+            return group
+    return next((BRAND_LOOKUP[w] for w in tokens if w in BRAND_LOOKUP), "other")
