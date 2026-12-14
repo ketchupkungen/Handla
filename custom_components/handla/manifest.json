@@ -1,0 +1,19 @@
+{
+  "domain": "handla",
+  "name": "Handla",
+  "codeowners": [
+    "@ketchupkungen"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "todo"
+  ],
+  "documentation": "https://github.com/ketchupkungen/Handla",
+  "integration_type": "service",
+  "issue_tracker": "https://github.com/ketchupkungen/Handla/issues",
+  "iot_class": "local_push",
+  "requirements": [],
+  "version": "1.0.0"
+}

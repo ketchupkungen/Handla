@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "New shopping list",
+        "description": "Choose a name everyone in your household will recognize.",
+        "data": {
+          "name": "List name"
+        }
+      }
+    },
+    "error": {
+      "invalid_name": "Enter a name with 1–64 characters."
+    },
+    "abort": {
+      "already_configured": "A list with this name already exists."
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Ny inköpslista",
+        "description": "Välj ett namn som alla i hushållet känner igen.",
+        "data": {
+          "name": "Listans namn"
+        }
+      }
+    },
+    "error": {
+      "invalid_name": "Ange ett namn med 1–64 tecken."
+    },
+    "abort": {
+      "already_configured": "Listan finns redan."
+    }
+  }
+}
